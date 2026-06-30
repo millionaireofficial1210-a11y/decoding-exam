@@ -1,7 +1,7 @@
-// Decoding Exam AI — Telegram Bot Webhook Handler (Vercel version)
-const TELEGRAM_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+  const TELEGRAM_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const TELEGRAM_API = `https://api.telegram.org/bot${TELEGRAM_TOKEN}`;
+const GEMINI_MODEL = "gemini-2.5-flash";
 
 const sessions = {};
 
@@ -21,24 +21,21 @@ async function sendTyping(chatId) {
   });
 }
 
-async function askClaude(systemPrompt, userPrompt, maxTokens = 1024) {
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
+async function askGemini(systemPrompt, userPrompt) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+  const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01"
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: "claude-sonnet-4-6",
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }]
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }]
     })
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message || "Claude API error");
-  return data.content.map(c => c.text || "").join("");
+  if (!response.ok) throw new Error(data.error?.message || "Gemini API error");
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) throw new Error("Empty response from Gemini");
+  return text;
 }
 
 const DOUBT_SYSTEM_PROMPT = `Tum "Decoding Exam AI" ho — ek bilingual (Hindi+English mix) doubt-solving assistant for Indian competitive exam students (RRB NTPC, SSC, UPSC, UP Police, etc.)
@@ -53,7 +50,7 @@ Rules:
 
 const QUIZ_SYSTEM_PROMPT = `You are a question setter for RRB NTPC competitive exam. Generate exactly 1 multiple-choice question (General Studies, Current Affairs, Reasoning, or Math — vary randomly).
 
-Return ONLY valid JSON, no markdown fences, no extra text:
+Return ONLY valid JSON, no markdown fences, no extra text, no backticks:
 {
   "question": "question text",
   "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
@@ -75,7 +72,7 @@ async function handleStart(chatId) {
 async function handleQuiz(chatId) {
   await sendTyping(chatId);
   try {
-    const raw = await askClaude(QUIZ_SYSTEM_PROMPT, "Generate 1 RRB NTPC question now.", 600);
+    const raw = await askGemini(QUIZ_SYSTEM_PROMPT, "Generate 1 RRB NTPC question now.");
     const clean = raw.replace(/```json|```/g, "").trim();
     const q = JSON.parse(clean);
     sessions[chatId] = { pendingAnswer: q.answer, explanation: q.explanation, question: q.question };
@@ -101,7 +98,7 @@ async function handleQuizAnswer(chatId, text) {
 async function handleDoubt(chatId, text) {
   await sendTyping(chatId);
   try {
-    const answer = await askClaude(DOUBT_SYSTEM_PROMPT, text, 500);
+    const answer = await askGemini(DOUBT_SYSTEM_PROMPT, text);
     await sendMessage(chatId, answer);
   } catch (err) {
     await sendMessage(chatId, `❌ Kuch gadbad ho gayi. Dobara try karo.\n\n_Error: ${err.message}_`);
@@ -113,8 +110,8 @@ module.exports = async function handler(req, res) {
     res.status(200).send("Bot webhook is live.");
     return;
   }
-  if (!TELEGRAM_TOKEN || !ANTHROPIC_API_KEY) {
-    console.error("Missing env vars: TELEGRAM_BOT_TOKEN or ANTHROPIC_API_KEY");
+  if (!TELEGRAM_TOKEN || !GEMINI_API_KEY) {
+    console.error("Missing env vars: TELEGRAM_BOT_TOKEN or GEMINI_API_KEY");
     res.status(200).send("OK");
     return;
   }
@@ -142,4 +139,4 @@ module.exports = async function handler(req, res) {
     console.error("Webhook error:", err);
     res.status(200).send("OK");
   }
-};
+};  
